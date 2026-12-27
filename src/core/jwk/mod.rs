@@ -1,5 +1,5 @@
 use crate::core::{crypto, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm};
-use crate::helpers::{deserialize_option_or_none, Base64UrlEncodedBytes};
+use crate::helpers::{deserialize_option_or_none, serialize_identifier, Base64UrlEncodedBytes};
 use crate::types::jwks::check_key_compatibility;
 use crate::{
     JsonWebKey, JsonWebKeyAlgorithm, JsonWebKeyId, JsonWebKeyType, JsonWebKeyUse,
@@ -11,7 +11,6 @@ use ed25519_dalek::Signer;
 use hmac::KeyInit;
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use serde::{Deserialize, Serialize};
-use serde_with::skip_serializing_none;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
 #[cfg(test)]
@@ -25,18 +24,19 @@ mod tests;
 // impl would probably need to involve first deserializing the raw values to access the 'kty'
 // parameter, and then deserializing the fields and types appropriate for that key type.
 /// Public or symmetric key expressed as a JSON Web Key.
-#[skip_serializing_none]
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct CoreJsonWebKey {
     pub(crate) kty: CoreJsonWebKeyType,
-    #[serde(rename = "use")]
+    #[serde(rename = "use", skip_serializing_if = "Option::is_none")]
     pub(crate) use_: Option<CoreJsonWebKeyUse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) kid: Option<JsonWebKeyId>,
 
     /// The algorithm intended to be used with this key (see
     /// [RFC 7517](https://www.rfc-editor.org/rfc/rfc7517#section-4.4)).
     ///
     /// It can either be an algorithm intended for use with JWS or JWE, or something different.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) alg:
         Option<JsonWebTokenAlgorithm<CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm>>,
 
@@ -44,25 +44,53 @@ pub struct CoreJsonWebKey {
     // by implementations encountering them, they MUST be ignored.  Member names used for
     // representing key parameters for different keys types need not be distinct."
     // Hence, we set fields we fail to deserialize (understand) as None.
-    #[serde(default, deserialize_with = "deserialize_option_or_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_option_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) n: Option<Base64UrlEncodedBytes>,
-    #[serde(default, deserialize_with = "deserialize_option_or_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_option_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) e: Option<Base64UrlEncodedBytes>,
 
     //Elliptic Curve
-    #[serde(default, deserialize_with = "deserialize_option_or_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_option_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) crv: Option<CoreJsonCurveType>,
-    #[serde(default, deserialize_with = "deserialize_option_or_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_option_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) x: Option<Base64UrlEncodedBytes>,
-    #[serde(default, deserialize_with = "deserialize_option_or_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_option_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) y: Option<Base64UrlEncodedBytes>,
 
-    #[serde(default, deserialize_with = "deserialize_option_or_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_option_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) d: Option<Base64UrlEncodedBytes>,
 
     // Used for symmetric keys, which we only generate internally from the client secret; these
     // are never part of the JWK set.
-    #[serde(default, deserialize_with = "deserialize_option_or_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_option_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) k: Option<Base64UrlEncodedBytes>,
 }
 impl CoreJsonWebKey {
@@ -336,7 +364,7 @@ impl JsonWebKey for CoreJsonWebKey {
                 ))),
             },
             ref other => Err(SignatureVerificationError::UnsupportedAlg(
-                serde_plain::to_string(other).unwrap_or_else(|err| {
+                serialize_identifier(other).unwrap_or_else(|err| {
                     panic!("signature alg {other:?} failed to serialize to a string: {err}")
                 }),
             )),
@@ -438,7 +466,7 @@ impl PrivateSigningKey for CoreHmacKey {
                 Ok(result.into_bytes().as_slice().to_vec())
             }
             ref other => Err(SigningError::UnsupportedAlg(
-                serde_plain::to_string(other).unwrap_or_else(|err| {
+                serialize_identifier(other).unwrap_or_else(|err| {
                     panic!("signature alg {other:?} failed to serialize to a string: {err}")
                 }),
             )),
@@ -500,7 +528,7 @@ impl PrivateSigningKey for CoreEdDsaPrivateSigningKey {
         match *signature_alg {
             CoreJwsSigningAlgorithm::EdDsa => Ok(self.key_pair.sign(message)),
             ref other => Err(SigningError::UnsupportedAlg(
-                serde_plain::to_string(other).unwrap_or_else(|err| {
+                serialize_identifier(other).unwrap_or_else(|err| {
                     panic!("signature alg {other:?} failed to serialize to a string: {err}")
                 }),
             )),
@@ -528,38 +556,32 @@ impl PrivateSigningKey for CoreEdDsaPrivateSigningKey {
     }
 }
 
-/// Trait used to allow testing with an alternative RNG.
-/// Clone is necessary to get a mutable version of the RNG.
-pub(crate) trait RngClone: dyn_clone::DynClone + rand::Rng + rand::CryptoRng {}
-dyn_clone::clone_trait_object!(RngClone);
-impl<T> RngClone for T where T: rand::Rng + rand::CryptoRng + Clone {}
-
 /// RSA private key.
 ///
 /// This key can be used for signing messages, or converted to a `CoreJsonWebKey` for verifying
 /// them.
 pub struct CoreRsaPrivateSigningKey {
     key_pair: rsa::PrivateKey,
-    rng: Box<dyn RngClone + Send + Sync>,
+    rng: std::sync::Mutex<Box<dyn rsa::rand_core::CryptoRng + Send>>,
     kid: Option<JsonWebKeyId>,
 }
 impl CoreRsaPrivateSigningKey {
     /// Converts an RSA private key (in PEM format) to a JWK representing its public key.
     pub fn from_pem(pem: &str, kid: Option<JsonWebKeyId>) -> Result<Self, String> {
-        Self::from_pem_internal(
-            pem,
-            Box::new(rand::rand_core::UnwrapErr(rand::rngs::SysRng)),
-            kid,
-        )
+        Self::from_pem_internal(pem, Box::new(rand::make_rng::<rand::rngs::StdRng>()), kid)
     }
 
     pub(crate) fn from_pem_internal(
         pem: &str,
-        rng: Box<dyn RngClone + Send + Sync>,
+        rng: Box<dyn rsa::rand_core::CryptoRng + Send>,
         kid: Option<JsonWebKeyId>,
     ) -> Result<Self, String> {
         let key_pair = rsa::PrivateKey::from_pkcs1_pem(pem).map_err(|err| err.to_string())?;
-        Ok(Self { key_pair, rng, kid })
+        Ok(Self {
+            key_pair,
+            rng: std::sync::Mutex::new(rng),
+            kid,
+        })
     }
 }
 impl PrivateSigningKey for CoreRsaPrivateSigningKey {
@@ -578,7 +600,7 @@ impl PrivateSigningKey for CoreRsaPrivateSigningKey {
 
                 self.key_pair
                     .sign_with_rng(
-                        &mut dyn_clone::clone_box(&self.rng),
+                        &mut *self.rng.lock().map_err(|_| SigningError::CryptoError)?,
                         rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
                         &hash,
                     )
@@ -591,7 +613,7 @@ impl PrivateSigningKey for CoreRsaPrivateSigningKey {
 
                 self.key_pair
                     .sign_with_rng(
-                        &mut dyn_clone::clone_box(&self.rng),
+                        &mut *self.rng.lock().map_err(|_| SigningError::CryptoError)?,
                         rsa::Pkcs1v15Sign::new::<sha2::Sha384>(),
                         &hash,
                     )
@@ -604,7 +626,7 @@ impl PrivateSigningKey for CoreRsaPrivateSigningKey {
 
                 self.key_pair
                     .sign_with_rng(
-                        &mut dyn_clone::clone_box(&self.rng),
+                        &mut *self.rng.lock().map_err(|_| SigningError::CryptoError)?,
                         rsa::Pkcs1v15Sign::new::<sha2::Sha512>(),
                         &hash,
                     )
@@ -617,7 +639,7 @@ impl PrivateSigningKey for CoreRsaPrivateSigningKey {
 
                 self.key_pair
                     .sign_with_rng(
-                        &mut dyn_clone::clone_box(&self.rng),
+                        &mut *self.rng.lock().map_err(|_| SigningError::CryptoError)?,
                         rsa::Pss::<sha2::Sha256>::new_with_salt(hash.len()),
                         &hash,
                     )
@@ -630,7 +652,7 @@ impl PrivateSigningKey for CoreRsaPrivateSigningKey {
 
                 self.key_pair
                     .sign_with_rng(
-                        &mut dyn_clone::clone_box(&self.rng),
+                        &mut *self.rng.lock().map_err(|_| SigningError::CryptoError)?,
                         rsa::Pss::<sha2::Sha384>::new_with_salt(hash.len()),
                         &hash,
                     )
@@ -643,14 +665,14 @@ impl PrivateSigningKey for CoreRsaPrivateSigningKey {
 
                 self.key_pair
                     .sign_with_rng(
-                        &mut dyn_clone::clone_box(&self.rng),
+                        &mut *self.rng.lock().map_err(|_| SigningError::CryptoError)?,
                         rsa::Pss::<sha2::Sha512>::new_with_salt(hash.len()),
                         &hash,
                     )
                     .map_err(|_| SigningError::CryptoError)
             }
             ref other => Err(SigningError::UnsupportedAlg(
-                serde_plain::to_string(other).unwrap_or_else(|err| {
+                serialize_identifier(other).unwrap_or_else(|err| {
                     panic!("signature alg {other:?} failed to serialize to a string: {err}")
                 }),
             )),
@@ -665,8 +687,8 @@ impl PrivateSigningKey for CoreRsaPrivateSigningKey {
             kty: CoreJsonWebKeyType::RSA,
             use_: Some(CoreJsonWebKeyUse::Signature),
             kid: self.kid.clone(),
-            n: Some(Base64UrlEncodedBytes::new(public_key.n_bytes().into())),
-            e: Some(Base64UrlEncodedBytes::new(public_key.e_bytes().into())),
+            n: Some(Base64UrlEncodedBytes::new(public_key.n_bytes().into_vec())),
+            e: Some(Base64UrlEncodedBytes::new(public_key.e_bytes().into_vec())),
             k: None,
             crv: None,
             x: None,

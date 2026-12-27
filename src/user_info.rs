@@ -19,7 +19,6 @@ use http::header::{HeaderValue, ACCEPT, CONTENT_TYPE};
 use http::method::Method;
 use http::status::StatusCode;
 use serde::{Deserialize, Serialize};
-use serde_with::skip_serializing_none;
 use thiserror::Error;
 
 use std::future::Future;
@@ -390,20 +389,20 @@ where
     }
 }
 
-#[skip_serializing_none]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct UserInfoClaimsImpl<AC, GC>
 where
     AC: AdditionalClaims,
     GC: GenderClaim,
 {
-    #[serde(rename = "iss")]
+    #[serde(rename = "iss", skip_serializing_if = "Option::is_none")]
     pub issuer: Option<IssuerUrl>,
     // We always serialize as an array, which is valid according to the spec.
     #[serde(
         default,
         rename = "aud",
-        deserialize_with = "deserialize_string_or_vec_opt"
+        deserialize_with = "deserialize_string_or_vec_opt",
+        skip_serializing_if = "Option::is_none"
     )]
     pub audiences: Option<Vec<Audience>>,
 
@@ -554,18 +553,17 @@ mod tests {
 
     #[test]
     fn test_additional_claims() {
-        let claims =
-            UserInfoClaims::<TestClaims, CoreGenderClaim>::from_json::<crate::reqwest::Error>(
-                "{
+        let claims = UserInfoClaims::<TestClaims, CoreGenderClaim>::from_json::<std::io::Error>(
+            "{
                 \"iss\": \"https://server.example.com\",
                 \"sub\": \"24400320\",
                 \"aud\": [\"s6BhdRkqt3\"],
                 \"tfa_method\": \"u2f\"
             }"
-                .as_bytes(),
-                None,
-            )
-            .expect("failed to deserialize");
+            .as_bytes(),
+            None,
+        )
+        .expect("failed to deserialize");
         assert_eq!(claims.additional_claims().tfa_method, "u2f");
         assert_eq!(
             serde_json::to_string(&claims).expect("failed to serialize"),
@@ -577,7 +575,7 @@ mod tests {
              }",
         );
 
-        UserInfoClaims::<TestClaims, CoreGenderClaim>::from_json::<crate::reqwest::Error>(
+        UserInfoClaims::<TestClaims, CoreGenderClaim>::from_json::<std::io::Error>(
             "{
                 \"iss\": \"https://server.example.com\",
                 \"sub\": \"24400320\",
@@ -596,7 +594,7 @@ mod tests {
     #[test]
     fn test_catch_all_additional_claims() {
         let claims =
-            UserInfoClaims::<AllOtherClaims, CoreGenderClaim>::from_json::<crate::reqwest::Error>(
+            UserInfoClaims::<AllOtherClaims, CoreGenderClaim>::from_json::<std::io::Error>(
                 "{
                 \"iss\": \"https://server.example.com\",
                 \"sub\": \"24400320\",

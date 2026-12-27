@@ -10,11 +10,11 @@ use crate::jwt::tests::{
 };
 use crate::verification::SignatureVerificationError;
 use crate::{JsonWebKey, JsonWebKeyId, JsonWebTokenAlgorithm, PrivateSigningKey, SigningError};
-use std::convert::Infallible;
 
 use base64::prelude::BASE64_STANDARD;
 use base64::Engine;
-use rand::{TryCryptoRng, TryRng};
+use rsa::rand_core::{self, TryCryptoRng, TryRng};
+use std::convert::Infallible;
 
 #[test]
 fn test_core_jwk_deserialization_rsa() {
@@ -751,23 +751,20 @@ fn expect_rsa_sig(
     public_key.verify_signature(alg, message, &sig).unwrap();
 }
 
-#[derive(Clone)]
-struct TestRng;
+struct TestRng(u64);
 
 impl TryCryptoRng for TestRng {}
 impl TryRng for TestRng {
     type Error = Infallible;
 
     fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        self.try_next_u64().map(|v| v as u32)
+        Ok(self.0 as u32)
     }
-
     fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        Ok(127)
+        Ok(self.0)
     }
-
     fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
-        rand::rand_core::utils::fill_bytes_via_next_word(dest, || self.try_next_u64())
+        rand_core::utils::fill_bytes_via_next_word(dest, || self.try_next_u64())
     }
 }
 
@@ -817,7 +814,7 @@ fn test_rsa_signing() {
     let private_key = CoreRsaPrivateSigningKey::from_pem_internal(
         TEST_RSA_KEY,
         // Constant salt used for PSS test vectors below.
-        Box::new(TestRng),
+        Box::new(TestRng(127)),
         Some(JsonWebKeyId::new("test_key".to_string())),
     )
     .unwrap();
@@ -1004,6 +1001,14 @@ fn test_jwks_unsupported_key() {
         Some(JsonWebKeyId::new("2011-05-01".to_string()))
     );
     assert_eq!(jwks.keys()[1].crv, Some(CoreJsonCurveType::P256));
+}
+
+#[test]
+fn test_jwks_skips_key_with_duplicate_members() {
+    let jwks: CoreJsonWebKeySet =
+        serde_json::from_str(r#"{"keys":[{"kty":"EC","kty":"RSA"},{"kty":"RSA"}]}"#).unwrap();
+    assert_eq!(jwks.keys().len(), 1);
+    assert_eq!(jwks.keys()[0].kty, CoreJsonWebKeyType::RSA);
 }
 
 // Tests that JsonWebKeySet ignores keys with unsupported algorithms
